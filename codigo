@@ -1,0 +1,326 @@
+import sqlite3
+import os
+
+DB_NAME = 'biblioteca_personal.db'
+ESTADOS_LECTURA = ('Leído', 'No leído')
+
+class LibroDB:
+    """
+    Clase para manejar todas las interacciones con la base de datos SQLite.
+    Esto cumple con el requisito de modularización.
+    """
+
+    def __init__(self, db_name):
+        """Inicializa la conexión y se asegura de que la tabla exista."""
+        self.db_name = db_name
+        self.conn = None
+        self.cursor = None
+        self._conectar()
+        self._crear_tabla()
+
+    def _conectar(self):
+        """Establece la conexión a la base de datos."""
+        try:
+            self.conn = sqlite3.connect(self.db_name)
+            self.conn.row_factory = sqlite3.Row 
+            self.cursor = self.conn.cursor()
+        except sqlite3.Error as e:
+            print(f" Error al conectar con la base de datos: {e}")
+            
+            exit()
+
+    def _crear_tabla(self):
+        """Crea la tabla 'libros' si no existe."""
+        query = """
+        CREATE TABLE IF NOT EXISTS libros (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            titulo TEXT NOT NULL,
+            autor TEXT NOT NULL,
+            genero TEXT,
+            estado TEXT NOT NULL
+        )
+        """
+        self.cursor.execute(query)
+        self.conn.commit()
+        
+
+    def __del__(self):
+        """Cierra la conexión al eliminar el objeto."""
+        if self.conn:
+            self.conn.close()
+
+    def insertar_libro(self, titulo, autor, genero, estado):
+        """Agrega un nuevo libro a la base de datos (CREATE)."""
+        query = "INSERT INTO libros (titulo, autor, genero, estado) VALUES (?, ?, ?, ?)"
+        try:
+            self.cursor.execute(query, (titulo, autor, genero, estado))
+            self.conn.commit()
+            return True
+        except sqlite3.Error as e:
+            print(f" Error al insertar libro: {e}")
+            return False
+
+    def obtener_todos_los_libros(self):
+        """Devuelve todos los libros registrados (READ)."""
+        query = "SELECT id, titulo, autor, genero, estado FROM libros ORDER BY titulo ASC"
+        self.cursor.execute(query)
+        return self.cursor.fetchall()
+
+    def obtener_libro_por_id(self, libro_id):
+        """Devuelve un libro específico por su ID."""
+        query = "SELECT id, titulo, autor, genero, estado FROM libros WHERE id = ?"
+        self.cursor.execute(query, (libro_id,))
+        return self.cursor.fetchone()
+
+    def actualizar_libro(self, libro_id, campo, nuevo_valor):
+        """Actualiza un campo específico de un libro (UPDATE)."""
+        
+        if campo.lower() not in ['titulo', 'autor', 'genero', 'estado']:
+             return False, "Campo no permitido."
+        
+        query = f"UPDATE libros SET {campo} = ? WHERE id = ?"
+        try:
+            self.cursor.execute(query, (nuevo_valor, libro_id))
+            self.conn.commit()
+            return self.cursor.rowcount > 0, None
+        except sqlite3.Error as e:
+            return False, f"Error de DB: {e}"
+
+    def eliminar_libro(self, libro_id):
+        """Elimina un libro por su ID (DELETE)."""
+        query = "DELETE FROM libros WHERE id = ?"
+        try:
+            self.cursor.execute(query, (libro_id,))
+            self.conn.commit()
+            return self.cursor.rowcount > 0
+        except sqlite3.Error as e:
+            print(f" Error al eliminar libro: {e}")
+            return False
+
+    def buscar_libros(self, termino):
+        """Busca libros por título, autor o género (READ con filtro)."""
+        termino_busqueda = '%' + termino + '%'
+        query = """
+            SELECT id, titulo, autor, genero, estado FROM libros
+            WHERE titulo LIKE ? OR autor LIKE ? OR genero LIKE ?
+            ORDER BY titulo ASC
+        """
+        self.cursor.execute(query, (termino_busqueda, termino_busqueda, termino_busqueda))
+        return self.cursor.fetchall()
+
+
+
+def limpiar_pantalla():
+    """Limpia la consola para una mejor experiencia de usuario."""
+    
+
+def mostrar_menu():
+    """Muestra el menú de opciones."""
+    print("\n" + "="*40)
+    print(" Administrador de Biblioteca Personal")
+    print("="*40)
+    print("1.  Agregar nuevo libro")
+    print("2.  Ver listado de libros")
+    print("3.  Buscar libros")
+    print("4.  Actualizar información de un libro")
+    print("5.  Eliminar libro existente")
+    print("6.  Salir")
+    print("="*40)
+
+def obtener_entrada(prompt):
+    """Obtiene una entrada de texto y asegura que no esté vacía."""
+    while True:
+        entrada = input(prompt).strip()
+        if entrada:
+            return entrada
+        print(" La entrada no puede estar vacía. Intente de nuevo.")
+
+def obtener_id_valido(db, mensaje):
+    """Pide un ID de libro y verifica que exista."""
+    while True:
+        try:
+            libro_id = int(obtener_entrada(mensaje))
+            if db.obtener_libro_por_id(libro_id):
+                return libro_id
+            else:
+                print(f" No se encontró ningún libro con el ID {libro_id}.")
+        except ValueError:
+            print(" Por favor, ingrese un número entero válido para el ID.")
+
+def manejar_agregar_libro(db):
+    """Funcionalidad: Agregar nuevo libro."""
+    limpiar_pantalla()
+    print("\n---  AGREGAR NUEVO LIBRO ---")
+    titulo = obtener_entrada("Título: ")
+    autor = obtener_entrada("Autor: ")
+    genero = obtener_entrada("Género: ")
+    
+    while True:
+        estado_input = obtener_entrada(f"Estado de lectura (1: Leído, 2: No leído): ")
+        if estado_input == '1':
+            estado = ESTADOS_LECTURA[0] # 'Leído'
+            break
+        elif estado_input == '2':
+            estado = ESTADOS_LECTURA[1] # 'No leído'
+            break
+        else:
+            print(" Opción de estado no válida. Use '1' o '2'.")
+
+    if db.insertar_libro(titulo, autor, genero, estado):
+        print(f"\n Libro '{titulo}' de {autor} agregado exitosamente.")
+    else:
+        print("\n Error al agregar el libro.")
+
+
+def mostrar_libros_tabla(libros):
+    """Muestra la lista de libros en formato de tabla legible."""
+    if not libros:
+        print("\n No hay libros registrados o no se encontraron resultados.")
+        return
+
+    
+    COL_ID = 5
+    COL_TITULO = 40
+    COL_AUTOR = 25
+    COL_GENERO = 15
+    COL_ESTADO = 12
+
+    def separador(char='-'):
+        return f"+{char*COL_ID}+{char*COL_TITULO}+{char*COL_AUTOR}+{char*COL_GENERO}+{char*COL_ESTADO}+"
+
+    print(separador())
+    print(f"| {'ID':<{COL_ID-1}} | {'TÍTULO':<{COL_TITULO-1}} | {'AUTOR':<{COL_AUTOR-1}} | {'GÉNERO':<{COL_GENERO-1}} | {'ESTADO':<{COL_ESTADO-1}} |")
+    print(separador('='))
+
+    for libro in libros:
+        
+        titulo = (libro['titulo'][:COL_TITULO-3] + '...') if len(libro['titulo']) > COL_TITULO else libro['titulo']
+        autor = (libro['autor'][:COL_AUTOR-3] + '...') if len(libro['autor']) > COL_AUTOR else libro['autor']
+        genero = (libro['genero'][:COL_GENERO-3] + '...') if len(libro['genero']) > COL_GENERO else libro['genero']
+
+        print(f"| {libro['id']:<{COL_ID-1}} | {titulo:<{COL_TITULO-1}} | {autor:<{COL_AUTOR-1}} | {genero:<{COL_GENERO-1}} | {libro['estado']:<{COL_ESTADO-1}} |")
+
+    print(separador())
+
+def manejar_listado_libros(db):
+    """Funcionalidad: Ver listado de libros."""
+    limpiar_pantalla()
+    print("\n---  LISTADO COMPLETO DE LIBROS ---")
+    libros = db.obtener_todos_los_libros()
+    mostrar_libros_tabla(libros)
+
+def manejar_buscar_libros(db):
+    """Funcionalidad: Buscar libros por título, autor o género."""
+    limpiar_pantalla()
+    print("\n---  BUSCAR LIBROS ---")
+    termino = obtener_entrada("Ingrese el término de búsqueda (título, autor o género): ")
+    
+    libros = db.buscar_libros(termino)
+    
+    print(f"\nResultados de la búsqueda para: '{termino}'")
+    mostrar_libros_tabla(libros)
+
+def manejar_actualizar_libro(db):
+    """Funcionalidad: Actualizar información de un libro."""
+    limpiar_pantalla()
+    print("\n---  ACTUALIZAR LIBRO ---")
+    
+    libros = db.obtener_todos_los_libros()
+    mostrar_libros_tabla(libros)
+    
+    if not libros:
+        return
+
+    libro_id = obtener_id_valido(db, "\nIngrese el ID del libro a actualizar: ")
+
+    print("\n¿Qué campo desea actualizar?")
+    print("1. Título")
+    print("2. Autor")
+    print("3. Género")
+    print("4. Estado de lectura")
+    
+    opcion = obtener_entrada("Seleccione una opción (1-4): ")
+
+    campos = {'1': 'titulo', '2': 'autor', '3': 'genero', '4': 'estado'}
+
+    if opcion in campos:
+        campo_a_actualizar = campos[opcion]
+        
+        if campo_a_actualizar == 'estado':
+            while True:
+                nuevo_valor_input = obtener_entrada(f"Nuevo estado (1: Leído, 2: No leído): ")
+                if nuevo_valor_input == '1':
+                    nuevo_valor = ESTADOS_LECTURA[0]
+                    break
+                elif nuevo_valor_input == '2':
+                    nuevo_valor = ESTADOS_LECTURA[1]
+                    break
+                else:
+                    print(" Opción no válida. Use '1' o '2'.")
+        else:
+            nuevo_valor = obtener_entrada(f"Ingrese el nuevo valor para '{campo_a_actualizar.capitalize()}': ")
+        
+        exito, error = db.actualizar_libro(libro_id, campo_a_actualizar, nuevo_valor)
+        
+        if exito:
+            print(f"\n Libro ID {libro_id} actualizado exitosamente.")
+        elif error:
+            print(f"\n No se pudo actualizar el libro: {error}")
+        else:
+            print(f"\n No se realizó ninguna actualización (mismo valor o ID no encontrado).")
+    else:
+        print(" Opción no válida.")
+
+def manejar_eliminar_libro(db):
+    """Funcionalidad: Eliminar libro existente."""
+    limpiar_pantalla()
+    print("\n---  ELIMINAR LIBRO ---")
+
+    libros = db.obtener_todos_los_libros()
+    mostrar_libros_tabla(libros)
+    
+    if not libros:
+        return
+
+    libro_id = obtener_id_valido(db, "\nIngrese el ID del libro a eliminar: ")
+    
+    confirmacion = input(f" ¿Está seguro que desea eliminar el libro ID {libro_id}? (s/N): ").lower()
+    
+    if confirmacion == 's':
+        if db.eliminar_libro(libro_id):
+            print(f"\n Libro ID {libro_id} eliminado exitosamente.")
+        else:
+            print("\n Error al eliminar el libro o el ID no existe.")
+    else:
+        print("\nOperación de eliminación cancelada.")
+
+
+def main():
+    """Función principal que ejecuta la aplicación CLI."""
+    db = LibroDB(DB_NAME)
+    
+    print(f" Iniciando la aplicación. Base de datos: {DB_NAME}")
+    
+    while True:
+        mostrar_menu()
+        
+        opcion = input("Seleccione una opción (1-6): ").strip()
+        
+        if opcion == '1':
+            manejar_agregar_libro(db)
+        elif opcion == '2':
+            manejar_listado_libros(db)
+        elif opcion == '3':
+            manejar_buscar_libros(db)
+        elif opcion == '4':
+            manejar_actualizar_libro(db)
+        elif opcion == '5':
+            manejar_eliminar_libro(db)
+        elif opcion == '6':
+            print("\n ¡Gracias por usar el Administrador de Biblioteca! Saliendo...")
+            break
+        else:
+            print("\n Opción no válida. Por favor, ingrese un número del 1 al 6.")
+
+if __name__ == "__main__":
+    main()
